@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import threading
 import time
 from datetime import UTC, datetime
 
@@ -10,10 +11,24 @@ _ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 PREFIXES = frozenset({"pmt", "pmv", "pac", "pev", "psh", "pau"})
 
 
+_lock = threading.Lock()
+_last = 0
+
+
 def ulid(now_ms: int | None = None) -> str:
-    """A 26-character Crockford base32 ULID: 48 bits of milliseconds, 80 random bits."""
+    """A 26-character Crockford base32 ULID: 48 bits of milliseconds, 80 random bits.
+
+    Monotonic within the process: ids made in the same millisecond still sort in creation order,
+    so rows written together (activations, audit events) keep their order by id.
+    """
+    global _last
     ms = int(time.time() * 1000) if now_ms is None else now_ms
-    value = (ms << 80) | int.from_bytes(os.urandom(10), "big")
+    with _lock:
+        value = (ms << 80) | int.from_bytes(os.urandom(10), "big")
+        if now_ms is None and value <= _last:
+            value = _last + 1
+        if now_ms is None:
+            _last = value
     return "".join(_ALPHABET[(value >> (5 * i)) & 31] for i in reversed(range(26)))
 
 

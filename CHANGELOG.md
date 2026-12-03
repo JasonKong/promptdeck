@@ -13,3 +13,6 @@ signatures) updates `tests/golden/public_api.txt` and adds an entry here in the 
   exceptions (patchwright#102).
 - Strict one-pass templating and the canonical variables schema (section 6). No public API change:
   rendering is reached through `Deck.render` (patchwright#103).
+- SQLite and Postgres stores behind one contract (section 7): numbered migrations with checksums,
+  immutable versions and audit events (database triggers), per-prompt write locks, the hash-chained
+  audit log and the Postgres reader and publisher roles. No public API change (patchwright#104).
