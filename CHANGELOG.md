@@ -21,3 +21,10 @@ signatures) updates `tests/golden/public_api.txt` and adds an entry here in the 
   `archive` and `unarchive`, `history`, `diff`, `versions`, `prompts`, `eval_results` and
   `register_suite`. The gate applies the tolerance rule; the paired rule, baseline reuse and
   overrides follow. New exception `RollbackRefused` (patchwright#105).
+- The full eval gate (section 4, ADR 0008): `GatePolicy.rule = "paired"` with critical units,
+  fixed minus broke against `T` and the exact sign test; the `insufficient` decision; findings from
+  an optional `EvalSuite.review`; refusal on the estimate; a warning when metered and reported cost
+  differ by more than 5%; baseline reuse within `baseline_max_age_days` (`fresh_baseline` forces a
+  run); reuse of a dry run's candidate side. `Deck.activate` gains `override_reason`, which
+  activates a version whose latest gate result is `reject` or `insufficient` with kind `override`
+  (patchwright#106).

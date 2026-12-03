@@ -39,6 +39,7 @@ from promptdeck._types import (
     Activation,
     ActivationKind,
     CostMeter,
+    EvalReport,
     EvalResult,
     EvalSuite,
     HistoryEntry,
@@ -492,29 +493,79 @@ class Deck:
         fresh_baseline: bool,
     ) -> EvalResult:
         """Run the suite on the candidate and, for an existing prompt, on the baseline; decide;
-        store the result with its cases (PD-GATE-8)."""
-        del fresh_baseline  # baseline reuse arrives with section 4.3
+        store the result with its cases, whatever the decision (PD-GATE-8).
+
+        A stored dry run of the same content stands in for the candidate side, and a recent stored
+        run of the active version for the baseline side (section 4.3), so a gate pays only for
+        what it has not already measured."""
         policy = suite.policy
         started = self._now()
         cap = _gate.cost_cap(policy, max_eval_usd)
         meter = CostMeter(cap)
-        cand = _gate.run_side(suite, candidate, meter)
+        summary: dict[str, Any] = {}
+        reused_cand = None if dry_run else self._reusable(suite, candidate, dry_runs=True)
+        reused_base = (
+            None
+            if baseline is None or fresh_baseline
+            else self._reusable(suite, baseline, dry_runs=False)
+        )
+        sides = int(reused_cand is None) + int(baseline is not None and reused_base is None)
+        cand: _gate.SideRun = _gate.SideRun(None)
         base: _gate.SideRun | None = None
-        problem = _gate.error_check(policy, "candidate", cand)
-        if not cand.aborted and problem is None and baseline is not None:
-            base = _gate.run_side(suite, baseline, meter)
-            problem = _gate.error_check(policy, "baseline", base)
-        if cand.aborted or (base is not None and base.aborted):
-            outcome = _gate.Outcome(
-                "aborted_cost_cap", [f"PD-GATE-7: the cost cap of USD {cap} was reached"]
-            )
-        elif problem is not None:
-            outcome = _gate.Outcome("error", [f"PD-GATE-6: {problem}"])
+        base_reused_from: str | None = None
+        outcome: _gate.Outcome
+        try:
+            estimate = Decimal(str(suite.estimate(candidate))) * sides if sides else Decimal(0)
+        except Exception as exc:
+            estimate = Decimal(0)
+            outcome = _gate.Outcome("error", [f"the suite's estimate failed: {exc}"[:500]])
         else:
-            outcome = _gate.decide_tolerance(policy, cand, base)
-        outcome.summary.setdefault("rule", policy.rule)
-        outcome.summary["cap_usd"] = str(cap)
-        model_ids = tuple(cand.report.model_ids) if cand.report else ()
+            summary["estimate_usd"] = str(estimate)
+            if estimate > cap:
+                outcome = _gate.Outcome(
+                    "aborted_cost_cap",
+                    [
+                        f"PD-GATE-7: the estimate of USD {estimate} for {sides} side(s) exceeds"
+                        f" the cap of USD {cap}; nothing was spent"
+                    ],
+                )
+            else:
+                if reused_cand is not None:
+                    cand = reused_cand[1]
+                    summary["candidate_reused_from"] = reused_cand[0]
+                else:
+                    cand = _gate.run_side(suite, candidate, meter)
+                problem = _gate.error_check(policy, "candidate", cand)
+                if not cand.aborted and problem is None and baseline is not None:
+                    cand_models = cand.report.model_ids if cand.report else ()
+                    if (
+                        reused_base is not None
+                        and reused_base[1].report is not None
+                        and (tuple(reused_base[1].report.model_ids) == tuple(cand_models))
+                    ):
+                        base_reused_from, base = reused_base[0], reused_base[1]
+                    else:
+                        base = _gate.run_side(suite, baseline, meter)
+                    problem = _gate.error_check(policy, "baseline", base)
+                if cand.aborted or (base is not None and base.aborted):
+                    outcome = _gate.Outcome(
+                        "aborted_cost_cap", [f"PD-GATE-7: the cost cap of USD {cap} was reached"]
+                    )
+                elif problem is not None:
+                    outcome = _gate.Outcome("error", [f"PD-GATE-6: {problem}"])
+                else:
+                    outcome = _gate.decide(policy, cand, base)
+                    _gate.apply_review(suite, outcome, cand, base)
+        spent_cand = Decimal(0) if reused_cand is not None else cand.cost
+        spent_base = Decimal(0) if base is None or base_reused_from else base.cost
+        drift = _gate.metering_warning(meter.total_usd, spent_cand + spent_base)
+        if drift:
+            outcome.warnings.append(drift)
+        summary.update(outcome.summary)
+        summary.setdefault("rule", policy.rule)
+        summary["cap_usd"] = str(cap)
+        if base is not None and base.report is not None:
+            summary["baseline_model_ids"] = list(base.report.model_ids)
         result = EvalResult(
             id=new_id("pev"),
             name=candidate.name,
@@ -522,27 +573,27 @@ class Deck:
             candidate_sha256=candidate.sha256,
             baseline_version=baseline.version if baseline else None,
             baseline_sha256=baseline.sha256 if baseline else None,
-            baseline_reused_from=None,
+            baseline_reused_from=base_reused_from,
             suite_id=suite.suite_id,
             suite_version=suite.suite_version,
             rule=policy.rule,
             score=cand.report.score if cand.report else None,
             baseline_score=base.report.score if base and base.report else None,
-            tolerance=policy.tolerance,
+            tolerance=policy.paired_tolerance if policy.rule == "paired" else policy.tolerance,
             min_score=policy.min_score,
             decision=outcome.decision,
             reasons=tuple(outcome.reasons),
             warnings=tuple(outcome.warnings),
-            cost_usd=cand.cost,
-            baseline_cost_usd=base.cost if base else Decimal("0"),
+            cost_usd=spent_cand,
+            baseline_cost_usd=spent_base,
             metered_usd=meter.total_usd,
-            model_ids=model_ids,
+            model_ids=tuple(cand.report.model_ids) if cand.report else (),
             dry_run=dry_run,
             imported=False,
             actor=actor,
             started_at=started,
             finished_at=self._now(),
-            summary=outcome.summary,
+            summary=summary,
         )
         cases = [("candidate", c) for c in cand.cases]
         if base is not None:
@@ -558,6 +609,7 @@ class Deck:
                     "candidate_version": result.candidate_version,
                     "candidate_sha256": result.candidate_sha256,
                     "baseline_version": result.baseline_version,
+                    "baseline_reused_from": base_reused_from,
                     "suite": f"{result.suite_id}@{result.suite_version}",
                     "score": result.score,
                     "baseline_score": result.baseline_score,
@@ -566,6 +618,49 @@ class Deck:
                 at=result.finished_at,
             )
         return result
+
+    def _reusable(
+        self, suite: EvalSuite, pv: PromptVersion, *, dry_runs: bool
+    ) -> tuple[str, _gate.SideRun] | None:
+        """A stored measurement of `pv` on this suite that a gate may reuse (section 4.3): same
+        suite id and version, not an error or an aborted run, younger than the policy's age
+        limit, and measured fresh rather than itself reused.
+
+        With `dry_runs`, only the candidate side of a dry run qualifies (section 4.5). Otherwise
+        either side of any run that measured `pv` does: the baseline side of an earlier gate, or
+        the candidate side of the gate that activated it."""
+        oldest = format_time(self._clock() - timedelta(days=suite.policy.baseline_max_age_days))
+        for r in self.store.eval_results(pv.name, suite_id=suite.suite_id, limit=100):
+            if r.finished_at < oldest:
+                break
+            if r.suite_version != suite.suite_version or r.decision in (
+                "error",
+                "aborted_cost_cap",
+            ):
+                continue
+            side: str | None = None
+            fresh_candidate = "candidate_reused_from" not in r.summary
+            if r.candidate_sha256 == pv.sha256 and fresh_candidate and (r.dry_run or not dry_runs):
+                side = "candidate"
+            elif (
+                not dry_runs
+                and r.baseline_sha256 == pv.sha256
+                and r.baseline_reused_from is None
+                and r.baseline_score is not None
+            ):
+                side = "baseline"
+            if side is None:
+                continue
+            cases = tuple(c for s, c in self.store.eval_cases(r.id) if s == side)
+            if side == "candidate":
+                score, models = r.score, r.model_ids
+            else:
+                score, models = r.baseline_score, tuple(r.summary.get("baseline_model_ids", ()))
+            if score is None or not cases:
+                continue
+            report = EvalReport(score=score, cases=cases, cost_usd=Decimal(0), model_ids=models)
+            return r.id, _gate.SideRun(report)
+        return None
 
     def _gate_and_move(
         self,
@@ -694,14 +789,24 @@ class Deck:
         actor: str,
         max_eval_usd: Decimal | float | str | None = None,
         fresh_baseline: bool = False,
+        override_reason: str | None = None,
     ) -> PublishResult:
-        """Activate a stored candidate through PD-PUB-1 and the gate."""
+        """Activate a stored candidate through PD-PUB-1 and the gate.
+
+        With `override_reason` (ADR 0008, 07 EV-GATE-8) no gate runs: the version's latest stored
+        gate result, on the current suite version and against the current active version, must be
+        `reject` or `insufficient`, and the activation is recorded with kind `override` and that
+        result's id. `error` and `aborted_cost_cap` are never overridden."""
         record = self.prompt(name)
         pv = self.get(name, version)
         violations: list[Violation] = []
         note_problem = check_note(reason, "reason")
         if note_problem:
             violations.append(Violation("PD-PUB-2", "change_note", note_problem))
+        if override_reason is not None:
+            override_problem = check_note(override_reason, "override reason")
+            if override_problem:
+                violations.append(Violation("PD-PUB-2", "override_reason", override_problem))
         if record.archived:
             violations.append(Violation("PD-PUB-3", "archived", f"{name} is archived"))
         if record.active_version == pv.version:
@@ -728,8 +833,72 @@ class Deck:
                 "rejected_guard", name, version=pv.version, violations=tuple(violations)
             )
         _, active = self._state(name)
+        if override_reason is not None:
+            return self._override(pv, active, reason.strip(), override_reason.strip(), actor)
         return self._gate_and_move(
             pv, active, "activate", reason.strip(), actor, (), max_eval_usd, fresh_baseline
+        )
+
+    def _override(
+        self,
+        pv: PromptVersion,
+        active: PromptVersion | None,
+        reason: str,
+        override_reason: str,
+        actor: str,
+    ) -> PublishResult:
+        suite = self.suite(pv.name)
+        latest = self.store.eval_results(
+            pv.name, candidate_version=pv.version, suite_id=suite.suite_id, limit=1
+        )
+        gate = latest[0] if latest else None
+        problem = None
+        if gate is None:
+            problem = f"version {pv.version} has no stored gate result on {suite.suite_id}"
+        elif gate.decision not in ("reject", "insufficient"):
+            problem = (
+                f"its latest gate result {gate.id} is {gate.decision}, which no override covers"
+            )
+        elif gate.suite_version != suite.suite_version:
+            problem = (
+                f"its latest gate result ran suite version {gate.suite_version}, not the current"
+                f" {suite.suite_version}"
+            )
+        elif gate.baseline_sha256 != (active.sha256 if active else None):
+            problem = "its latest gate result compared against a version that is no longer active"
+        if problem is not None or gate is None:
+            violation = Violation(
+                "PD-GATE-9",
+                "nothing_to_override",
+                f"an override needs a stored reject or insufficient gate result: {problem}."
+                " Run activate without an override first",
+            )
+            self._reject(
+                pv.name,
+                actor,
+                GuardOutcome(violations=[violation], sha256=pv.sha256),
+                pv.base_version,
+            )
+            return PublishResult(
+                "rejected_guard", pv.name, version=pv.version, violations=(violation,)
+            )
+        moved = self._move(
+            pv,
+            "override",
+            f"{reason} | override: {override_reason}",
+            actor,
+            gate.id,
+            expect=pv.base_version,
+        )
+        if moved is None:
+            return PublishResult("stale_after_eval", pv.name, version=pv.version, eval_result=gate)
+        return PublishResult(
+            "activated",
+            pv.name,
+            version=pv.version,
+            warnings=(f"override of {gate.decision}",),
+            eval_result=gate,
+            activation=moved,
         )
 
     def rollback(

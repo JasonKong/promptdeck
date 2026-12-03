@@ -5,14 +5,23 @@ The deck runs the suite and stores the result; this module decides. It holds no 
 
 from __future__ import annotations
 
+import math
 import os
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 
 from promptdeck._errors import CostCapExceeded
-from promptdeck._types import CaseResult, CostMeter, Decision, EvalReport, EvalSuite, GatePolicy
+from promptdeck._types import (
+    CaseResult,
+    CostMeter,
+    Decision,
+    EvalReport,
+    EvalSuite,
+    GateFinding,
+    GatePolicy,
+)
 
 EPS = 1e-9
 DEFAULT_CEILING = Decimal("10.00")
@@ -135,3 +144,124 @@ def decide_tolerance(policy: GatePolicy, cand: SideRun, base: SideRun | None) ->
     if out.reasons:
         out.decision = "reject"
     return out
+
+
+# ----------------------------------------------------------------------------- the paired rule
+
+
+def sign_test_p(better: int, worse: int) -> float:
+    """The exact two-sided sign test on fixed against broke units (07 EV-STAT-5)."""
+    n = better + worse
+    if n == 0:
+        return 1.0
+    k = min(better, worse)
+    tail = sum(math.comb(n, i) for i in range(k + 1)) / float(2**n)
+    return min(1.0, 2.0 * tail)
+
+
+def sign_label(better: int, worse: int) -> str:
+    """`better` or `worse` at p < 0.05, `possibly …` at p < 0.20, `within noise` otherwise."""
+    p = sign_test_p(better, worse)
+    if better == worse or p >= 0.20:
+        return "within noise"
+    direction = "better" if better > worse else "worse"
+    return direction if p < 0.05 else f"possibly {direction}"
+
+
+def decide_paired(policy: GatePolicy, cand: SideRun, base: SideRun | None) -> Outcome:
+    """ADR 0008 (07 section 13): critical units have no tolerance; quality units are judged on
+    fixed minus broke with T = max(1, floor(paired_tolerance x n)) and the sign test."""
+    out = Outcome("accept", summary={"rule": "paired", "candidate": _side_summary(cand)})
+    if cand.report is None:
+        out.decision = "error"
+        out.reasons.append("the candidate has no report")
+        return out
+    cu = {k: c for k, c in _units(cand.cases).items() if not c.error}
+    bu = {k: c for k, c in _units(base.cases).items() if not c.error} if base else None
+    keys = sorted(cu.keys() & bu.keys()) if bu is not None else sorted(cu)
+    quality = [k for k in keys if not cu[k].critical]
+    critical = [k for k in keys if cu[k].critical]
+    failing_critical = sorted(f"{i}#{t}" for (i, t), c in cu.items() if c.critical and not c.passed)
+    n = len(quality)
+    tol = max(1, math.floor(policy.paired_tolerance * n))
+    fixed = broke = 0
+    if bu is not None:
+        fixed = sum(1 for k in quality if cu[k].passed and not bu[k].passed)
+        broke = sum(1 for k in quality if bu[k].passed and not cu[k].passed)
+    net = fixed - broke
+    label = sign_label(fixed, broke)
+    out.summary.update(
+        {
+            "quality_units": n,
+            "critical_units": len(critical),
+            "fixed": fixed,
+            "broke": broke,
+            "net": net,
+            "T": tol,
+            "sign_test_p": round(sign_test_p(fixed, broke), 6),
+            "sign_test": label,
+            "critical_failures": failing_critical,
+        }
+    )
+    if base is not None:
+        out.summary["baseline"] = _side_summary(base)
+    if failing_critical:
+        out.reasons.append(f"critical units fail on the candidate: {failing_critical}")
+    if cand.report.score + EPS < policy.min_score:
+        out.reasons.append(
+            f"PD-GATE-4: score {cand.report.score:.4f} is below min_score {policy.min_score}"
+        )
+    if bu is not None:
+        if net < -tol:
+            out.reasons.append(f"net {net} (fixed {fixed}, broke {broke}) is below -T = {-tol}")
+        elif label in ("worse", "possibly worse"):
+            out.reasons.append(f"the sign test says {label} (p = {sign_test_p(fixed, broke):.3f})")
+        elif net < 0:
+            out.warnings.append(
+                f"net {net} is within the tolerance T = {tol}: accepted with a warning"
+            )
+    if out.reasons:
+        out.decision = "reject"
+    elif n < policy.min_quality_units or len(critical) < policy.min_critical_units:
+        out.decision = "insufficient"
+        out.reasons.append(
+            f"too few units: {n} quality (minimum {policy.min_quality_units}) and {len(critical)}"
+            f" critical (minimum {policy.min_critical_units})"
+        )
+    return out
+
+
+def decide(policy: GatePolicy, cand: SideRun, base: SideRun | None) -> Outcome:
+    if policy.rule == "paired":
+        return decide_paired(policy, cand, base)
+    return decide_tolerance(policy, cand, base)
+
+
+def apply_review(suite: EvalSuite, out: Outcome, cand: SideRun, base: SideRun | None) -> None:
+    """A suite's own rules (ADR 0008): reject findings reject, warnings are kept."""
+    review = getattr(suite, "review", None)
+    if review is None or out.decision not in ("accept", "reject", "insufficient"):
+        return
+    try:
+        findings: Sequence[GateFinding] = review(cand.report, base.report if base else None)
+    except Exception as exc:
+        out.decision = "error"
+        out.reasons.append(f"the suite's review failed: {type(exc).__name__}: {exc}"[:500])
+        return
+    out.summary["findings"] = [
+        {"effect": f.effect, "code": f.code, "message": f.message} for f in findings
+    ]
+    for f in findings:
+        if f.effect == "reject":
+            out.reasons.append(f"{f.code}: {f.message}")
+            out.decision = "reject"
+        else:
+            out.warnings.append(f"{f.code}: {f.message}")
+
+
+def metering_warning(metered: Decimal, reported: Decimal) -> str | None:
+    """Section 4.4: a difference of more than 5% between metered and reported cost."""
+    top = max(metered, reported)
+    if top > 0 and abs(metered - reported) / top > Decimal("0.05"):
+        return f"the suite reported USD {reported} but the meter counted USD {metered}"
+    return None

@@ -24,7 +24,7 @@ class CostMeter(object)
   property exhausted
 class Deck(object)
   def __init__(self, store: 'SqlStore', *, consumer: 'str | None' = None, cache_ttl_seconds: 'float' = 0) -> 'None'
-  def activate(self, name: 'str', version: 'int', *, reason: 'str', actor: 'str', max_eval_usd: 'Decimal | float | str | None' = None, fresh_baseline: 'bool' = False) -> 'PublishResult'
+  def activate(self, name: 'str', version: 'int', *, reason: 'str', actor: 'str', max_eval_usd: 'Decimal | float | str | None' = None, fresh_baseline: 'bool' = False, override_reason: 'str | None' = None) -> 'PublishResult'
   def archive(self, name: 'str', *, reason: 'str', actor: 'str') -> 'PromptRecord'
   def close(self) -> 'None'
   def diff(self, name: 'str', a: "int | Literal['active']", b: "int | Literal['active']" = 'active') -> 'PromptDiff'
