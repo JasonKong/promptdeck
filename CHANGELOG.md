@@ -11,3 +11,5 @@ signatures) updates `tests/golden/public_api.txt` and adds an entry here in the 
 - Names and references (`parse_reference`, `Reference`), body normalization and the content hash
   (`normalize_body`, `content_sha256`), the public result and protocol types, the cost meter and the
   exceptions (patchwright#102).
+- Strict one-pass templating and the canonical variables schema (section 6). No public API change:
+  rendering is reached through `Deck.render` (patchwright#103).
