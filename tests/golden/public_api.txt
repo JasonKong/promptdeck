@@ -1,0 +1,207 @@
+class Activation(object)
+  field id: str
+  field name: str
+  field from_version: int | None
+  field to_version: int
+  field kind: ActivationKind
+  field reason: str
+  field actor: str
+  field eval_result_id: str | None
+  field created_at: str
+class CaseResult(object)
+  field case_id: str
+  field passed: bool
+  field score: float
+  field critical: bool
+  field cost_usd: Decimal
+  field error: str | None
+  field trial: int
+  field detail: str | None
+class CostCapExceeded(PromptdeckError)
+class CostMeter(object)
+  def __init__(self, cap_usd: 'Decimal') -> 'None'
+  def charge(self, usd: 'Decimal | float | str') -> 'None'
+  property exhausted
+class EvalReport(object)
+  field score: float
+  field cases: tuple[CaseResult, ...]
+  field cost_usd: Decimal
+  field model_ids: tuple[str, ...]
+  field notes: str | None
+class EvalResult(object)
+  field id: str
+  field name: str
+  field candidate_version: int | None
+  field candidate_sha256: str
+  field baseline_version: int | None
+  field baseline_sha256: str | None
+  field baseline_reused_from: str | None
+  field suite_id: str
+  field suite_version: str
+  field rule: GateRule
+  field score: float | None
+  field baseline_score: float | None
+  field tolerance: float
+  field min_score: float
+  field decision: Decision
+  field reasons: tuple[str, ...]
+  field warnings: tuple[str, ...]
+  field cost_usd: Decimal
+  field baseline_cost_usd: Decimal
+  field metered_usd: Decimal
+  field model_ids: tuple[str, ...]
+  field dry_run: bool
+  field imported: bool
+  field actor: str
+  field started_at: str
+  field finished_at: str
+  field summary: Mapping[str, Any]
+class EvalSuite(Protocol)
+  def __init__(self, *args, **kwargs)
+  def estimate(self, candidate: 'PromptVersion') -> 'Decimal'
+  def run(self, candidate: 'PromptVersion', meter: 'CostMeter') -> 'EvalReport'
+  attr policy: GatePolicy
+  attr suite_id: str
+  attr suite_version: str
+class GateFinding(object)
+  field effect: Literal['reject', 'warning']
+  field code: str
+  field message: str
+class GatePolicy(object)
+  field rule: GateRule
+  field tolerance: float
+  field min_score: float
+  field max_usd: Decimal
+  field max_error_rate: float
+  field baseline_max_age_days: int
+  field paired_tolerance: float
+  field min_quality_units: int
+  field min_critical_units: int
+class HistoryEntry(object)
+  field at: str
+  field kind: Literal['version', 'activation', 'gate']
+  field version: int | None
+  field actor: str
+  field summary: str
+  field detail: Mapping[str, Any]
+class IntegrityError(PromptdeckError)
+class InvalidReference(PromptdeckError, ValueError)
+class MirrorError(PromptdeckError)
+class OutcomeSummary(object)
+  field status: str
+  field score: float | None
+  field cost_usd: Decimal
+  field turns: int
+  field duration_ms: int
+  field attributes: Mapping[str, Any]
+class PromptDiff(object)
+  field name: str
+  field a: int
+  field b: int
+  field unified: str
+  field variables_added: tuple[str, ...]
+  field variables_removed: tuple[str, ...]
+  field variables_changed: tuple[str, ...]
+  field size_change_pct: float
+  field sha256_a: str
+  field sha256_b: str
+class PromptNotFound(PromptdeckError, LookupError)
+class PromptRecord(object)
+  field id: str
+  field name: str
+  field description: str
+  field active_version: int | None
+  field archived: bool
+  field archived_at: str | None
+  field archived_by: str | None
+  field archive_reason: str | None
+  field shadow: ShadowConfig | None
+  field created_at: str
+  field updated_at: str
+  property namespace
+class PromptVersion(object)
+  field name: str
+  field version: int
+  field body: str
+  field variables: Mapping[str, Mapping[str, Any]]
+  field sha256: str
+  field base_version: int | None
+  field created_by: str
+  field change_note: str
+  field created_at: str
+  field source: VersionSource
+  def record(self) -> 'dict[str, Any]'
+  property ref
+class PromptdeckError(Exception)
+class PublishResult(object)
+  field status: PublishStatus
+  field name: str
+  field version: int | None
+  field violations: tuple[Violation, ...]
+  field warnings: tuple[str, ...]
+  field eval_result: EvalResult | None
+  field activation: Activation | None
+  property activated
+class Reference(object)
+  field name: str
+  field version: int | Literal['active']
+class RenderError(PromptdeckError, ValueError)
+class Rendered(object)
+  field text: str
+  field name: str
+  field version: int
+  field sha256: str
+  field rendered_sha256: str
+  def record(self) -> 'dict[str, Any]'
+class SchemaError(PromptdeckError, ValueError)
+class ShadowComparator(Protocol)
+  def __init__(self, *args, **kwargs)
+  def compare(self, active: 'OutcomeSummary', candidate: 'OutcomeSummary') -> 'Verdict'
+class ShadowConfig(object)
+  field candidate_version: int
+  field sample_rate: float
+  field until: str
+  field max_per_day: int
+class ShadowObservation(object)
+  field name: str
+  field active_version: int
+  field candidate_version: int
+  field subject_ref: str
+  field verdict: Verdict
+  field active_summary: OutcomeSummary
+  field candidate_summary: OutcomeSummary
+  field created_at: str | None
+class ShadowPair(object)
+  field name: str
+  field subject_ref: str
+  field active: PromptVersion
+  field candidate: PromptVersion
+class ShadowReport(object)
+  field name: str
+  field active_version: int | None
+  field candidate_version: int
+  field count: int
+  field first_at: str | None
+  field last_at: str | None
+  field verdicts: Mapping[str, int]
+  field agreement_rate: float | None
+  field better: int
+  field worse: int
+  field sign_test_p: float
+  field median_cost_delta_usd: Decimal | None
+  field median_turns_delta: float | None
+  field p50_duration_delta_ms: float | None
+  field p95_duration_delta_ms: float | None
+  field active_error_rate: float | None
+  field candidate_error_rate: float | None
+class StoreUnavailable(PromptdeckError)
+class SuiteNotFound(PromptdeckError, LookupError)
+class VersionNotFound(PromptdeckError, LookupError)
+class Violation(object)
+  field guard: str
+  field code: str
+  field message: str
+  field override: str | None
+def content_sha256(body: 'str', variables: 'Mapping[str, Any]') -> 'str'
+def normalize_body(body: 'str') -> 'str'
+def parse_reference(ref: 'str') -> 'Reference'

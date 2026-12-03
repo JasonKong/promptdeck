@@ -1,0 +1,13 @@
+# Changelog
+
+promptdeck follows semantic versioning. During incubation inside patchwright it stays at `0.x` and is
+not published (design 03, section 12). Every change to the public API (`promptdeck.__all__` and its
+signatures) updates `tests/golden/public_api.txt` and adds an entry here in the same commit.
+
+## Unreleased
+
+### Added
+
+- Names and references (`parse_reference`, `Reference`), body normalization and the content hash
+  (`normalize_body`, `content_sha256`), the public result and protocol types, the cost meter and the
+  exceptions (patchwright#102).
