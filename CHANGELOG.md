@@ -37,3 +37,7 @@ signatures) updates `tests/golden/public_api.txt` and adds an entry here in the 
   hashes recomputed) and `Deck.verify` (every version hash and the audit chain). New result type
   `ImportResult`. `adopt` writes a pre-store text into a mirror as the next version with a
   `restore` activation (ADR 0008); it is reached through the CLI (patchwright#108).
+- The `promptdeck` console script (section 9): `migrate`, `list`, `get`, `diff`, `history`,
+  `publish`, `activate`, `rollback`, `archive`, `shadow start|stop|report`, `export [--check]`,
+  `import [--restore]`, `adopt` and `verify`, with exit codes 0 to 5. Suites load from the
+  `promptdeck.suites` entry point group. No change to `promptdeck.__all__` (patchwright#109).
