@@ -16,16 +16,20 @@ ADR 0008.
 from promptdeck import Deck
 
 deck = Deck.open("sqlite:///var/promptdeck.db", consumer="my-app", migrate=True)
-pv = deck.get("demo/fixer")                        # follows @active, verifies the hash
+pv = deck.get("demo/fixer")  # follows @active, verifies the hash
 out = deck.render(pv, {"check_name": "pytest"})
-run_record = out.record()                           # {"name", "version", "sha256"} (C5)
+run_record = out.record()  # {"name", "version", "sha256"} (C5)
 
-deck.register_suite("demo/fixer", my_suite)         # an EvalSuite: estimate, run, policy
+deck.register_suite("demo/fixer", my_suite)  # an EvalSuite: estimate, run, policy
 result = deck.publish(
-    "demo/fixer", body=new_body, variables=schema, base_version=pv.version,
-    change_note="Ask for the failing test name first.", created_by="ming",
+    "demo/fixer",
+    body=new_body,
+    variables=schema,
+    base_version=pv.version,
+    change_note="Ask for the failing test name first.",
+    created_by="ming",
 )
-print(result.status)                                # activated, rejected_guard, rejected_gate, ...
+print(result.status)  # activated, rejected_guard, rejected_gate, ...
 deck.rollback("demo/fixer", reason="v8 broke the nightly run.", actor="ming")
 ```
 
