@@ -20,12 +20,14 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Any, Literal
 
-from promptdeck import _gate
+from promptdeck import _gate, _mirror
 from promptdeck._errors import (
     IntegrityError,
     InvalidReference,
+    MirrorError,
     PromptNotFound,
     RollbackRefused,
     ShadowRefused,
@@ -38,7 +40,14 @@ from promptdeck._hashing import canonical_json, content_sha256, normalize_body
 from promptdeck._ids import format_time, new_id, parse_time
 from promptdeck._names import check_name, check_version, parse_reference
 from promptdeck._store import NewActivation, NewVersion, UsageRow, open_store
-from promptdeck._store._sql import SqlStore, StoreTx, check_migrated
+from promptdeck._store._sql import (
+    GENESIS,
+    SqlStore,
+    StoreTx,
+    audit_hash,
+    audit_material,
+    check_migrated,
+)
 from promptdeck._template import render_version
 from promptdeck._types import (
     Activation,
@@ -48,6 +57,7 @@ from promptdeck._types import (
     EvalResult,
     EvalSuite,
     HistoryEntry,
+    ImportResult,
     OutcomeSummary,
     PromptDiff,
     PromptRecord,
@@ -1237,6 +1247,190 @@ class Deck:
             sha256_a=va.sha256,
             sha256_b=vb.sha256,
         )
+
+    # ------------------------------------------------------------------ export, import, verify
+
+    def export(self, out: str | Path, *, format: Literal["md", "jsonl"] = "md") -> list[str]:
+        """Write the mirror (section 10). `md` writes a directory and removes mirror files the
+        store no longer has; `jsonl` writes one file. Returns the paths written."""
+        prompts = _mirror.from_store(self.store)
+        target = Path(out)
+        if format == "jsonl":
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(_mirror.to_jsonl(prompts).encode("utf-8"))
+            return [str(target)]
+        return _mirror.write_dir(_mirror.snapshot(prompts), target)
+
+    def export_check(self, directory: str | Path) -> list[str]:
+        """Every difference between the store and a mirror directory; empty when they agree
+        (PD-EXP-2)."""
+        return _mirror.check_dir(_mirror.snapshot(_mirror.from_store(self.store)), Path(directory))
+
+    def import_mirror(
+        self, path: str | Path, *, restore: bool = False, dry_run: bool = False, actor: str
+    ) -> ImportResult:
+        """Load a mirror directory or JSONL file (section 10).
+
+        By default every version whose hash the store lacks is published through the guards and
+        the gate (PD-EXP-3). With `restore`, versions keep their numbers, authors and times and
+        activations and gate summaries are recreated; the store's history of each prompt must be
+        a prefix of the files' history, or nothing is written (PD-EXP-4). Every hash is recomputed
+        and a mismatch rejects the whole import (PD-EXP-5)."""
+        prompts = _mirror.read_path(Path(path))
+        if restore:
+            return self._restore(prompts, dry_run, actor)
+        published: list[PublishResult] = []
+        unchanged: list[str] = []
+        for p in prompts:
+            for v in p.versions:
+                if self.store.get_version_by_sha(p.name, v.sha256) is not None:
+                    unchanged.append(f"{p.name}@{v.version}")
+                    continue
+                published.append(
+                    self.publish(
+                        p.name,
+                        body=v.body,
+                        variables=v.variables,
+                        change_note=v.change_note,
+                        base_version=v.base_version,
+                        created_by=v.created_by,
+                        guards_only=dry_run,
+                        source="import",
+                    )
+                )
+        if published and not dry_run:
+            with self.store.transaction(None) as tx:
+                tx.append_audit(
+                    actor,
+                    "import",
+                    {
+                        "path": Path(path).name,
+                        "published": [
+                            {"name": r.name, "version": r.version, "status": r.status}
+                            for r in published
+                        ],
+                    },
+                    at=self._now(),
+                )
+        return ImportResult(
+            restore=False, dry_run=dry_run, published=tuple(published), unchanged=tuple(unchanged)
+        )
+
+    def _restore(
+        self, prompts: Sequence[_mirror.MirrorPrompt], dry_run: bool, actor: str
+    ) -> ImportResult:
+        plan: list[tuple[_mirror.MirrorPrompt, int, int]] = []
+        for p in prompts:
+            stored = list(reversed(self.store.list_versions(p.name, limit=1_000_000)))
+            acts = self.store.activations(p.name)
+            same_versions = len(stored) <= len(p.versions) and all(
+                s.version == f.version and s.sha256 == f.sha256
+                for s, f in zip(stored, p.versions, strict=False)
+            )
+            same_acts = len(acts) <= len(p.activations) and all(
+                a.id == f.get("id") for a, f in zip(acts, p.activations, strict=False)
+            )
+            if not (same_versions and same_acts):
+                raise MirrorError(
+                    f"{p.name}: the store's history is not a prefix of the files' history;"
+                    " nothing was restored (PD-EXP-4)"
+                )
+            plan.append((p, len(stored), len(acts)))
+        restored: dict[str, dict[str, int]] = {}
+        unchanged: list[str] = []
+        for p, have_versions, have_acts in plan:
+            new_versions = p.versions[have_versions:]
+            new_acts = p.activations[have_acts:]
+            if not new_versions and not new_acts:
+                unchanged.append(p.name)
+                continue
+            restored[p.name] = {"versions": len(new_versions), "activations": len(new_acts)}
+            if not dry_run:
+                self._restore_prompt(p, new_versions, new_acts, actor)
+        return ImportResult(
+            restore=True, dry_run=dry_run, restored=restored, unchanged=tuple(unchanged)
+        )
+
+    def _restore_prompt(
+        self,
+        p: _mirror.MirrorPrompt,
+        versions: Sequence[_mirror.MirrorVersion],
+        activations: Sequence[Mapping[str, Any]],
+        actor: str,
+    ) -> None:
+        shas = {v.version: v.sha256 for v in p.versions}
+        now = self._now()
+        with self.store.transaction(p.name) as tx:
+            if tx.prompt() is None:
+                first = p.versions[0].created_at if p.versions else now
+                record = tx.create_prompt("", first)
+                tx.append_audit(actor, "prompt_created", {"prompt_id": record.id}, at=now)
+            for v in versions:
+                tx.insert_version(
+                    NewVersion(
+                        body=v.body,
+                        variables=v.variables,
+                        sha256=v.sha256,
+                        change_note=v.change_note,
+                        created_by=v.created_by,
+                        created_at=v.created_at,
+                        base_version=v.base_version,
+                        source="restore",
+                        version=v.version,
+                    )
+                )
+                if v.eval and self.store.get_eval_result(str(v.eval["id"])) is None:
+                    base_sha = shas.get(v.eval.get("baseline_version") or 0)
+                    tx.insert_eval_result(_mirror.eval_from_summary(v, base_sha), [])
+            for a in activations:
+                current = tx.prompt()
+                if current is None or current.active_version != a.get("from_version"):
+                    raise MirrorError(
+                        f"{p.name}: activation {a.get('id')} starts from version"
+                        f" {a.get('from_version')}, but the pointer is at"
+                        f" {current.active_version if current else None}"
+                    )
+                tx.move_pointer(
+                    NewActivation(
+                        to_version=int(a["to_version"]),
+                        kind=a["kind"],
+                        reason=str(a["reason"]),
+                        actor=str(a["actor"]),
+                        created_at=str(a["created_at"]),
+                        eval_result_id=a.get("eval_result_id"),
+                        id=str(a["id"]),
+                    )
+                )
+            tx.append_audit(
+                actor,
+                "restore",
+                {
+                    "versions": [v.version for v in versions],
+                    "activations": [str(a["id"]) for a in activations],
+                },
+                at=now,
+            )
+        self._cache.pop(p.name, None)
+
+    def verify(self) -> list[str]:
+        """PD-AUD-3: recompute every version's hash and the whole audit chain. Returns every
+        problem found; empty means the store is intact."""
+        problems = [
+            f"{pv.ref}: the stored content does not match its sha256"
+            for _, pv in self.store.all_version_rows()
+            if content_sha256(pv.body, pv.variables) != pv.sha256
+        ]
+        prev = GENESIS
+        for expected_seq, e in enumerate(self.store.audit_events(), 1):
+            if e.seq != expected_seq:
+                problems.append(f"audit event {e.id}: sequence {e.seq}, expected {expected_seq}")
+            if e.prev_hash != prev:
+                problems.append(f"audit event {e.seq}: prev_hash does not match event {e.seq - 1}")
+            material = audit_material(e.seq, e.at, e.actor, e.action, e.prompt_name, e.detail)
+            if audit_hash(e.prev_hash, material) != e.hash:
+                problems.append(f"audit event {e.seq}: hash does not match its content")
+            prev = e.hash
+        return problems
 
     def eval_results(self, name: str, limit: int = 20) -> list[EvalResult]:
         """Stored gate runs for a prompt, newest first."""

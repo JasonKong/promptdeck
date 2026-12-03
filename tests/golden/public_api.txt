@@ -29,10 +29,13 @@ class Deck(object)
   def close(self) -> 'None'
   def diff(self, name: 'str', a: "int | Literal['active']", b: "int | Literal['active']" = 'active') -> 'PromptDiff'
   def eval_results(self, name: 'str', limit: 'int' = 20) -> 'list[EvalResult]'
+  def export(self, out: 'str | Path', *, format: "Literal['md', 'jsonl']" = 'md') -> 'list[str]'
+  def export_check(self, directory: 'str | Path') -> 'list[str]'
   def flush_usage(self) -> 'None'
   classmethod from_env(cls, *, migrate: 'bool' = False) -> 'Deck'
   def get(self, name: 'str', version: "int | Literal['active']" = 'active') -> 'PromptVersion'
   def history(self, name: 'str', limit: 'int' = 50) -> 'list[HistoryEntry]'
+  def import_mirror(self, path: 'str | Path', *, restore: 'bool' = False, dry_run: 'bool' = False, actor: 'str') -> 'ImportResult'
   classmethod open(cls, dsn: 'str', consumer: 'str | None' = None, cache_ttl_seconds: 'float' = 0, *, migrate: 'bool' = False) -> 'Deck'
   def prompt(self, name: 'str') -> 'PromptRecord'
   def prompts(self, namespace: 'str | None' = None, include_archived: 'bool' = False) -> 'list[PromptRecord]'
@@ -49,6 +52,7 @@ class Deck(object)
   def stop_shadow(self, name: 'str', *, actor: 'str', reason: 'str' = 'stopped by hand') -> 'None'
   def suite(self, name: 'str') -> 'EvalSuite'
   def unarchive(self, name: 'str', *, reason: 'str', actor: 'str') -> 'PromptRecord'
+  def verify(self) -> 'list[str]'
   def versions(self, name: 'str', limit: 'int' = 50) -> 'list[PromptVersion]'
 class EvalReport(object)
   field score: float
@@ -112,6 +116,12 @@ class HistoryEntry(object)
   field actor: str
   field summary: str
   field detail: Mapping[str, Any]
+class ImportResult(object)
+  field restore: bool
+  field dry_run: bool
+  field restored: Mapping[str, Mapping[str, int]]
+  field published: tuple[PublishResult, ...]
+  field unchanged: tuple[str, ...]
 class IntegrityError(PromptdeckError)
 class InvalidReference(PromptdeckError, ValueError)
 class MirrorError(PromptdeckError)

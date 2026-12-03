@@ -32,3 +32,8 @@ signatures) updates `tests/golden/public_api.txt` and adds an entry here in the 
   sampling, expiry and a daily cap, `record_shadow` that never raises into the consumer,
   `shadow_report` with the sign test and duration percentiles, and `Deck.sampled`. New exception
   `ShadowRefused`; `Verdict` is exported for comparators (patchwright#107).
+- The mirror (section 10): `Deck.export` (Markdown directory or JSONL), `Deck.export_check`,
+  `Deck.import_mirror` (publish through guards and gate, or `restore`, fast-forward only, with
+  hashes recomputed) and `Deck.verify` (every version hash and the audit chain). New result type
+  `ImportResult`. `adopt` writes a pre-store text into a mirror as the next version with a
+  `restore` activation (ADR 0008); it is reached through the CLI (patchwright#108).

@@ -259,6 +259,17 @@ class PublishResult:
 
 
 @dataclass(frozen=True)
+class ImportResult:
+    """What `Deck.import_mirror` did, or with `dry_run` would do (section 10)."""
+
+    restore: bool
+    dry_run: bool
+    restored: Mapping[str, Mapping[str, int]] = field(default_factory=dict, hash=False)
+    published: tuple[PublishResult, ...] = ()
+    unchanged: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class HistoryEntry:
     """One line of `history`: a version written, a pointer moved or a gate run."""
 
