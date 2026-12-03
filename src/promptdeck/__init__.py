@@ -14,6 +14,7 @@ from promptdeck._errors import (
     RenderError,
     RollbackRefused,
     SchemaError,
+    ShadowRefused,
     StoreUnavailable,
     SuiteNotFound,
     VersionNotFound,
@@ -41,6 +42,7 @@ from promptdeck._types import (
     ShadowObservation,
     ShadowPair,
     ShadowReport,
+    Verdict,
     Violation,
 )
 
@@ -77,9 +79,11 @@ __all__ = [
     "ShadowConfig",
     "ShadowObservation",
     "ShadowPair",
+    "ShadowRefused",
     "ShadowReport",
     "StoreUnavailable",
     "SuiteNotFound",
+    "Verdict",
     "VersionNotFound",
     "Violation",
     "content_sha256",

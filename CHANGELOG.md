@@ -28,3 +28,7 @@ signatures) updates `tests/golden/public_api.txt` and adds an entry here in the 
   run); reuse of a dry run's candidate side. `Deck.activate` gains `override_reason`, which
   activates a version whose latest gate result is `reject` or `insufficient` with kind `override`
   (patchwright#106).
+- Shadow mode (section 5): `Deck.start_shadow`, `stop_shadow`, `shadow_pair` with deterministic
+  sampling, expiry and a daily cap, `record_shadow` that never raises into the consumer,
+  `shadow_report` with the sign test and duration percentiles, and `Deck.sampled`. New exception
+  `ShadowRefused`; `Verdict` is exported for comparators (patchwright#107).

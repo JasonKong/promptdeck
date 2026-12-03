@@ -37,10 +37,16 @@ class Deck(object)
   def prompt(self, name: 'str') -> 'PromptRecord'
   def prompts(self, namespace: 'str | None' = None, include_archived: 'bool' = False) -> 'list[PromptRecord]'
   def publish(self, name: 'str', *, body: 'str', variables: 'Mapping[str, Mapping[str, Any]] | None' = None, change_note: 'str', base_version: 'int | None', created_by: 'str', allow_shrink: 'bool' = False, allow_variable_removal: 'bool' = False, allow_new_required: 'bool' = False, candidate: 'bool' = False, dry_run: 'bool' = False, guards_only: 'bool' = False, max_eval_usd: 'Decimal | float | str | None' = None, fresh_baseline: 'bool' = False, description: 'str | None' = None, source: 'VersionSource' = 'api') -> 'PublishResult'
+  def record_shadow(self, observation: 'ShadowObservation') -> 'bool'
   def register_suite(self, name: 'str', suite: 'EvalSuite') -> 'None'
   def render(self, version: 'PromptVersion | str', values: 'Mapping[str, object] | None' = None) -> 'Rendered'
   def resolve(self, ref: 'str') -> 'PromptVersion'
   def rollback(self, name: 'str', to_version: 'int | None' = None, *, reason: 'str', actor: 'str') -> 'Activation'
+  staticmethod sampled(name: 'str', candidate_version: 'int', subject_ref: 'str', sample_rate: 'float') -> 'bool'
+  def shadow_pair(self, name: 'str', subject_ref: 'str') -> 'ShadowPair | None'
+  def shadow_report(self, name: 'str', candidate: 'int') -> 'ShadowReport'
+  def start_shadow(self, name: 'str', *, candidate: 'int', sample_rate: 'float', until: 'str', max_per_day: 'int', actor: 'str') -> 'ShadowConfig'
+  def stop_shadow(self, name: 'str', *, actor: 'str', reason: 'str' = 'stopped by hand') -> 'None'
   def suite(self, name: 'str') -> 'EvalSuite'
   def unarchive(self, name: 'str', *, reason: 'str', actor: 'str') -> 'PromptRecord'
   def versions(self, name: 'str', limit: 'int' = 50) -> 'list[PromptVersion]'
@@ -199,6 +205,7 @@ class ShadowPair(object)
   field subject_ref: str
   field active: PromptVersion
   field candidate: PromptVersion
+class ShadowRefused(PromptdeckError, ValueError)
 class ShadowReport(object)
   field name: str
   field active_version: int | None
@@ -219,6 +226,7 @@ class ShadowReport(object)
   field candidate_error_rate: float | None
 class StoreUnavailable(PromptdeckError)
 class SuiteNotFound(PromptdeckError, LookupError)
+def Verdict(*args, **kwargs)
 class VersionNotFound(PromptdeckError, LookupError)
 class Violation(object)
   field guard: str

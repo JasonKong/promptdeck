@@ -8,9 +8,13 @@ any lock, because it can take minutes; the pointer move after it re-checks the b
 
 from __future__ import annotations
 
+import dataclasses
 import difflib
+import hashlib
 import logging
+import math
 import os
+import statistics
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -24,13 +28,14 @@ from promptdeck._errors import (
     InvalidReference,
     PromptNotFound,
     RollbackRefused,
+    ShadowRefused,
     StoreUnavailable,
     SuiteNotFound,
     VersionNotFound,
 )
 from promptdeck._guards import OVERRIDES, GuardInput, GuardOutcome, check, check_note
-from promptdeck._hashing import content_sha256, normalize_body
-from promptdeck._ids import format_time, new_id
+from promptdeck._hashing import canonical_json, content_sha256, normalize_body
+from promptdeck._ids import format_time, new_id, parse_time
 from promptdeck._names import check_name, check_version, parse_reference
 from promptdeck._store import NewActivation, NewVersion, UsageRow, open_store
 from promptdeck._store._sql import SqlStore, StoreTx, check_migrated
@@ -43,12 +48,17 @@ from promptdeck._types import (
     EvalResult,
     EvalSuite,
     HistoryEntry,
+    OutcomeSummary,
     PromptDiff,
     PromptRecord,
     PromptVersion,
     PublishResult,
     PublishStatus,
     Rendered,
+    ShadowConfig,
+    ShadowObservation,
+    ShadowPair,
+    ShadowReport,
     VersionSource,
     Violation,
 )
@@ -63,6 +73,23 @@ GATE_STATUS: dict[str, PublishStatus] = {
     "aborted_cost_cap": "aborted_cost_cap",
     "error": "gate_error",
 }
+
+
+MAX_ATTRIBUTES = 16 * 1024
+
+
+def _fit_summary(summary: OutcomeSummary) -> OutcomeSummary:
+    """Attributes are capped at 16 KiB (section 5); larger ones are dropped, not truncated."""
+    size = len(canonical_json(dict(summary.attributes)).encode("utf-8"))
+    if size <= MAX_ATTRIBUTES:
+        return summary
+    return dataclasses.replace(summary, attributes={"dropped_bytes": size})
+
+
+def _nearest_rank(ordered: Sequence[float], q: float) -> float | None:
+    if not ordered:
+        return None
+    return ordered[max(0, math.ceil(q * len(ordered)) - 1)]
 
 
 def _env_int(name: str, default: int) -> int:
@@ -94,6 +121,7 @@ class Deck:
         self._usage: dict[tuple[str, tuple[str, ...]], list[Any]] = {}
         self._warned_archived: set[str] = set()
         self._lock = threading.Lock()
+        self.shadow_failures = 0
         self._clock: Callable[[], datetime] = lambda: datetime.now(UTC)
 
     # ------------------------------------------------------------------ opening
@@ -934,6 +962,165 @@ class Deck:
             moved = self._pointer(tx, target, "rollback", reason.strip(), actor, None, now)
         self._cache.pop(name, None)
         return moved
+
+    # ------------------------------------------------------------------ shadow mode
+
+    def start_shadow(
+        self,
+        name: str,
+        *,
+        candidate: int,
+        sample_rate: float,
+        until: str,
+        max_per_day: int,
+        actor: str,
+    ) -> ShadowConfig:
+        """Shadow a stored candidate on live work (section 5). It must not be active and must be
+        built on the current active version (PD-SHD-1). A running shadow is replaced."""
+        if not 0 < sample_rate <= 1:
+            raise ShadowRefused(f"sample_rate must be in (0, 1], not {sample_rate}")
+        if max_per_day < 1:
+            raise ShadowRefused("max_per_day must be at least 1")
+        try:
+            end = format_time(parse_time(until))
+        except ValueError:
+            raise ShadowRefused(f"until is not a UTC time: {until!r}") from None
+        if end <= self._now():
+            raise ShadowRefused(f"until {end} has already passed")
+        pv = self.get(name, candidate)
+        config = ShadowConfig(pv.version, float(sample_rate), end, int(max_per_day))
+        now = self._now()
+        with self.store.transaction(name) as tx:
+            record = tx.prompt()
+            if record is None or record.active_version is None:
+                raise ShadowRefused(f"{name} has no active version to compare against")
+            if pv.version == record.active_version:
+                raise ShadowRefused(f"version {pv.version} is the active version")
+            if pv.base_version != record.active_version:
+                raise ShadowRefused(
+                    f"version {pv.version} was written against version {pv.base_version}, not"
+                    f" the active version {record.active_version}"
+                )
+            tx.set_shadow(config, now)
+            tx.append_audit(
+                actor,
+                "shadow_start",
+                {
+                    "candidate_version": config.candidate_version,
+                    "active_version": record.active_version,
+                    "sample_rate": config.sample_rate,
+                    "until": config.until,
+                    "max_per_day": config.max_per_day,
+                    "replaced": record.shadow.candidate_version if record.shadow else None,
+                },
+                at=now,
+            )
+        return config
+
+    def stop_shadow(self, name: str, *, actor: str, reason: str = "stopped by hand") -> None:
+        now = self._now()
+        with self.store.transaction(check_name(name)) as tx:
+            record = tx.prompt()
+            if record is None:
+                raise PromptNotFound(f"no prompt named {name}")
+            if record.shadow is None:
+                return
+            tx.set_shadow(None, now)
+            tx.append_audit(
+                actor,
+                "shadow_stop",
+                {"candidate_version": record.shadow.candidate_version, "reason": reason},
+                at=now,
+            )
+
+    @staticmethod
+    def sampled(name: str, candidate_version: int, subject_ref: str, sample_rate: float) -> bool:
+        """PD-SHD-4: deterministic in the subject, so a retried job gets the same answer."""
+        digest = hashlib.sha256(f"{name}\x00{candidate_version}\x00{subject_ref}".encode()).digest()
+        return int.from_bytes(digest[:8], "big") / 2**64 < sample_rate
+
+    def shadow_pair(self, name: str, subject_ref: str) -> ShadowPair | None:
+        """The active version and the shadow candidate for one subject, or None when no shadow is
+        configured, the subject is not sampled, the shadow expired or today's cap is reached
+        (PD-SHD-3). `get(name)` never returns the candidate (PD-SHD-2)."""
+        record = self.prompt(name)
+        shadow = record.shadow
+        if shadow is None or record.active_version is None:
+            return None
+        now = self._clock()
+        if format_time(now) >= shadow.until:
+            return None
+        if not self.sampled(name, shadow.candidate_version, subject_ref, shadow.sample_rate):
+            return None
+        midnight = format_time(now.replace(hour=0, minute=0, second=0, microsecond=0))
+        if self.store.shadow_count_since(name, shadow.candidate_version, midnight) >= (
+            shadow.max_per_day
+        ):
+            return None
+        return ShadowPair(
+            name=name,
+            subject_ref=subject_ref,
+            active=self.get(name, record.active_version),
+            candidate=self.get(name, shadow.candidate_version),
+        )
+
+    def record_shadow(self, observation: ShadowObservation) -> bool:
+        """Store one comparison. Never raises into the consumer's live path (PD-SHD-5): a failure
+        is logged and counted in `shadow_failures`, and False is returned. Recording activates
+        nothing (PD-SHD-7)."""
+        try:
+            fitted = ShadowObservation(
+                name=observation.name,
+                active_version=observation.active_version,
+                candidate_version=observation.candidate_version,
+                subject_ref=observation.subject_ref[:200],
+                verdict=observation.verdict,
+                active_summary=_fit_summary(observation.active_summary),
+                candidate_summary=_fit_summary(observation.candidate_summary),
+                created_at=observation.created_at or self._now(),
+            )
+            self.store.record_shadow(fitted)
+        except Exception:
+            self.shadow_failures += 1
+            log.warning("promptdeck: recording a shadow observation failed", exc_info=True)
+            return False
+        return True
+
+    def shadow_report(self, name: str, candidate: int) -> ShadowReport:
+        """Aggregate the observations of one candidate (section 5). Evidence for a person
+        deciding whether to `activate`; not a gate."""
+        self.prompt(name)
+        rows = self.store.shadow_observations(name, candidate)
+        count = len(rows)
+        verdicts: dict[str, int] = {}
+        for r in rows:
+            verdicts[r.verdict] = verdicts.get(r.verdict, 0) + 1
+        better = verdicts.get("candidate_better", 0)
+        worse = verdicts.get("candidate_worse", 0)
+        cost = [r.candidate_summary.cost_usd - r.active_summary.cost_usd for r in rows]
+        turns = [float(r.candidate_summary.turns - r.active_summary.turns) for r in rows]
+        duration = sorted(
+            float(r.candidate_summary.duration_ms - r.active_summary.duration_ms) for r in rows
+        )
+        return ShadowReport(
+            name=name,
+            active_version=rows[-1].active_version if rows else None,
+            candidate_version=candidate,
+            count=count,
+            first_at=rows[0].created_at if rows else None,
+            last_at=rows[-1].created_at if rows else None,
+            verdicts=verdicts,
+            agreement_rate=verdicts.get("same", 0) / count if count else None,
+            better=better,
+            worse=worse,
+            sign_test_p=_gate.sign_test_p(better, worse),
+            median_cost_delta_usd=statistics.median(cost) if cost else None,
+            median_turns_delta=statistics.median(turns) if turns else None,
+            p50_duration_delta_ms=_nearest_rank(duration, 0.50),
+            p95_duration_delta_ms=_nearest_rank(duration, 0.95),
+            active_error_rate=verdicts.get("active_error", 0) / count if count else None,
+            candidate_error_rate=verdicts.get("candidate_error", 0) / count if count else None,
+        )
 
     # ------------------------------------------------------------------ archive
 

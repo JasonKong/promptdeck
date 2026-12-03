@@ -31,6 +31,10 @@ class RollbackRefused(PromptdeckError, ValueError):
     """A rollback whose target was never active, is already active, or whose reason is refused."""
 
 
+class ShadowRefused(PromptdeckError, ValueError):
+    """A shadow configuration that breaks PD-SHD-1 or has invalid limits."""
+
+
 class SuiteNotFound(PromptdeckError, LookupError):
     """No eval suite is registered for the prompt (section 4.1)."""
 
