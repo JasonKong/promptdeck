@@ -535,7 +535,8 @@ class Deck:
 
         A stored dry run of the same content stands in for the candidate side, and a recent stored
         run of the active version for the baseline side (section 4.3), so a gate pays only for
-        what it has not already measured."""
+        what it has not already measured. The estimate is the sum of `suite.estimate` over the
+        versions of the sides it will run."""
         policy = suite.policy
         started = self._now()
         cap = _gate.cost_cap(policy, max_eval_usd)
@@ -547,13 +548,18 @@ class Deck:
             if baseline is None or fresh_baseline
             else self._reusable(suite, baseline, dry_runs=False)
         )
-        sides = int(reused_cand is None) + int(baseline is not None and reused_base is None)
+        to_run = [candidate] if reused_cand is None else []
+        if baseline is not None and reused_base is None:
+            to_run.append(baseline)
+        sides = len(to_run)
         cand: _gate.SideRun = _gate.SideRun(None)
         base: _gate.SideRun | None = None
         base_reused_from: str | None = None
         outcome: _gate.Outcome
         try:
-            estimate = Decimal(str(suite.estimate(candidate))) * sides if sides else Decimal(0)
+            # Each side is estimated for its own version: a suite that can reuse evidence of
+            # its own for one version (patchwright's committed reports) prices that side lower.
+            estimate = sum((Decimal(str(suite.estimate(pv))) for pv in to_run), Decimal(0))
         except Exception as exc:
             estimate = Decimal(0)
             outcome = _gate.Outcome("error", [f"the suite's estimate failed: {exc}"[:500]])

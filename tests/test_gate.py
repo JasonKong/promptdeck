@@ -194,6 +194,35 @@ def test_an_estimate_over_the_cap_spends_nothing(deck: Deck, fake_suite: Any) ->
 
 
 @pytest.mark.req("PD-GATE-7")
+def test_each_side_is_estimated_for_its_own_version(deck: Deck, fake_suite: Any) -> None:
+    """A suite holding evidence of its own for one version (ADR 0008: patchwright's committed
+    reports) prices that side lower, and the gate adds the sides up."""
+
+    class PerVersion:
+        def __init__(self) -> None:
+            self.inner = fake_suite()
+            self.policy, self.suite_id, self.suite_version = GatePolicy(), "test/per-version", "1"
+            self.asked: list[int] = []
+
+        def estimate(self, candidate: PromptVersion) -> Decimal:
+            self.asked.append(candidate.version)
+            return Decimal("0") if candidate.version == 1 else Decimal("6")
+
+        def run(self, candidate: PromptVersion, meter: CostMeter) -> EvalReport:
+            report: EvalReport = self.inner.run(candidate, meter)
+            return report
+
+    deck.register_suite(NAME, fake_suite())
+    publish(deck, body(1), None)
+    suite = PerVersion()
+    deck.register_suite(NAME, suite)
+    result = publish(deck, body(2), 1, fresh_baseline=True)
+    assert result.activated  # 6 + 0 fits the default cap of 10; 6 x 2 sides would not
+    assert sorted(suite.asked) == [1, 2]
+    assert gate(result).summary["estimate_usd"] == "6"
+
+
+@pytest.mark.req("PD-GATE-7")
 def test_a_flag_lowers_the_cap_and_an_escaping_cap_loses_cases(deck: Deck, fake_suite: Any) -> None:
     deck.register_suite(NAME, fake_suite(case_usd=Decimal("0.5")))
     result = publish(deck, body(1), None, max_eval_usd="1")
