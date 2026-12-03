@@ -16,3 +16,8 @@ signatures) updates `tests/golden/public_api.txt` and adds an entry here in the 
 - SQLite and Postgres stores behind one contract (section 7): numbered migrations with checksums,
   immutable versions and audit events (database triggers), per-prompt write locks, the hash-chained
   audit log and the Postgres reader and publisher roles. No public API change (patchwright#104).
+- `Deck` (section 8): `open`, `from_env`, `get` with hash verification, `resolve`, `render` with
+  variable-usage recording, `publish` through guards PD-PUB-1 to 10, `activate`, `rollback`,
+  `archive` and `unarchive`, `history`, `diff`, `versions`, `prompts`, `eval_results` and
+  `register_suite`. The gate applies the tolerance rule; the paired rule, baseline reuse and
+  overrides follow. New exception `RollbackRefused` (patchwright#105).

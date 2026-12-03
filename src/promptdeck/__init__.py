@@ -3,6 +3,7 @@ one-command rollback (design 03). The public API is exactly `__all__` (ARC-DEP-2
 
 from __future__ import annotations
 
+from promptdeck._deck import Deck
 from promptdeck._errors import (
     CostCapExceeded,
     IntegrityError,
@@ -11,6 +12,7 @@ from promptdeck._errors import (
     PromptdeckError,
     PromptNotFound,
     RenderError,
+    RollbackRefused,
     SchemaError,
     StoreUnavailable,
     SuiteNotFound,
@@ -49,6 +51,7 @@ __all__ = [
     "CaseResult",
     "CostCapExceeded",
     "CostMeter",
+    "Deck",
     "EvalReport",
     "EvalResult",
     "EvalSuite",
@@ -68,6 +71,7 @@ __all__ = [
     "Reference",
     "RenderError",
     "Rendered",
+    "RollbackRefused",
     "SchemaError",
     "ShadowComparator",
     "ShadowConfig",

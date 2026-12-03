@@ -22,6 +22,28 @@ class CostMeter(object)
   def __init__(self, cap_usd: 'Decimal') -> 'None'
   def charge(self, usd: 'Decimal | float | str') -> 'None'
   property exhausted
+class Deck(object)
+  def __init__(self, store: 'SqlStore', *, consumer: 'str | None' = None, cache_ttl_seconds: 'float' = 0) -> 'None'
+  def activate(self, name: 'str', version: 'int', *, reason: 'str', actor: 'str', max_eval_usd: 'Decimal | float | str | None' = None, fresh_baseline: 'bool' = False) -> 'PublishResult'
+  def archive(self, name: 'str', *, reason: 'str', actor: 'str') -> 'PromptRecord'
+  def close(self) -> 'None'
+  def diff(self, name: 'str', a: "int | Literal['active']", b: "int | Literal['active']" = 'active') -> 'PromptDiff'
+  def eval_results(self, name: 'str', limit: 'int' = 20) -> 'list[EvalResult]'
+  def flush_usage(self) -> 'None'
+  classmethod from_env(cls, *, migrate: 'bool' = False) -> 'Deck'
+  def get(self, name: 'str', version: "int | Literal['active']" = 'active') -> 'PromptVersion'
+  def history(self, name: 'str', limit: 'int' = 50) -> 'list[HistoryEntry]'
+  classmethod open(cls, dsn: 'str', consumer: 'str | None' = None, cache_ttl_seconds: 'float' = 0, *, migrate: 'bool' = False) -> 'Deck'
+  def prompt(self, name: 'str') -> 'PromptRecord'
+  def prompts(self, namespace: 'str | None' = None, include_archived: 'bool' = False) -> 'list[PromptRecord]'
+  def publish(self, name: 'str', *, body: 'str', variables: 'Mapping[str, Mapping[str, Any]] | None' = None, change_note: 'str', base_version: 'int | None', created_by: 'str', allow_shrink: 'bool' = False, allow_variable_removal: 'bool' = False, allow_new_required: 'bool' = False, candidate: 'bool' = False, dry_run: 'bool' = False, guards_only: 'bool' = False, max_eval_usd: 'Decimal | float | str | None' = None, fresh_baseline: 'bool' = False, description: 'str | None' = None, source: 'VersionSource' = 'api') -> 'PublishResult'
+  def register_suite(self, name: 'str', suite: 'EvalSuite') -> 'None'
+  def render(self, version: 'PromptVersion | str', values: 'Mapping[str, object] | None' = None) -> 'Rendered'
+  def resolve(self, ref: 'str') -> 'PromptVersion'
+  def rollback(self, name: 'str', to_version: 'int | None' = None, *, reason: 'str', actor: 'str') -> 'Activation'
+  def suite(self, name: 'str') -> 'EvalSuite'
+  def unarchive(self, name: 'str', *, reason: 'str', actor: 'str') -> 'PromptRecord'
+  def versions(self, name: 'str', limit: 'int' = 50) -> 'list[PromptVersion]'
 class EvalReport(object)
   field score: float
   field cases: tuple[CaseResult, ...]
@@ -153,6 +175,7 @@ class Rendered(object)
   field sha256: str
   field rendered_sha256: str
   def record(self) -> 'dict[str, Any]'
+class RollbackRefused(PromptdeckError, ValueError)
 class SchemaError(PromptdeckError, ValueError)
 class ShadowComparator(Protocol)
   def __init__(self, *args, **kwargs)

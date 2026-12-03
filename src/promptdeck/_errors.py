@@ -27,6 +27,10 @@ class SchemaError(PromptdeckError, ValueError):
     """A variables schema that does not follow section 6.2."""
 
 
+class RollbackRefused(PromptdeckError, ValueError):
+    """A rollback whose target was never active, is already active, or whose reason is refused."""
+
+
 class SuiteNotFound(PromptdeckError, LookupError):
     """No eval suite is registered for the prompt (section 4.1)."""
 

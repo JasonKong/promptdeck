@@ -273,6 +273,18 @@ class SqlStore:
             rows = self._all(conn, sql + " ORDER BY v.version DESC LIMIT ?", [*params, limit])
         return [self._version(r, name) for r in rows]
 
+    def version_ids(self, name: str) -> dict[int, str]:
+        """Row ids by version number. Ids are monotonic ULIDs, so they order rows written in the
+        same millisecond (history uses this)."""
+        with self._read() as conn:
+            rows = self._all(
+                conn,
+                "SELECT v.version, v.id FROM prompt_versions v JOIN prompts p ON p.id = v.prompt_id"
+                " WHERE p.namespace = ? AND p.name = ?",
+                _split(name),
+            )
+        return {int(r["version"]): r["id"] for r in rows}
+
     def activations(self, name: str) -> list[Activation]:
         with self._read() as conn:
             rows = self._all(
