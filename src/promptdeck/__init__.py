@@ -47,7 +47,7 @@ from promptdeck._types import (
     Violation,
 )
 
-__version__ = "0.1.0"
+__version__ = "1.0.0"
 
 __all__ = [
     "Activation",

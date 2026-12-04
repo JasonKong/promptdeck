@@ -46,3 +46,35 @@ jobs:
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
       - run: uv sync --locked --all-extras
       - run: uv run mypy
+
+  package:
+    # Build the distributions and run the whole suite against the installed wheel, not the
+    # source tree, so a file left out of the wheel fails here (design 03 §12).
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: promptdeck
+          POSTGRES_PASSWORD: promptdeck
+          POSTGRES_DB: promptdeck_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U promptdeck"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    env:
+      PROMPTDECK_TEST_DATABASE_URL: postgresql://promptdeck:promptdeck@localhost:5432/promptdeck_test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - run: uv build
+      - run: uvx twine check --strict dist/*
+      - name: Run the suite against the installed wheel
+        run: |
+          uv venv --python 3.12 "$RUNNER_TEMP/wheel"
+          export VIRTUAL_ENV="$RUNNER_TEMP/wheel"
+          uv pip install "$(ls dist/*.whl)[postgres]" "pytest>=8.3" "hypothesis>=6.112"
+          "$VIRTUAL_ENV/bin/python" -c 'import promptdeck, sys; assert "site-packages" in promptdeck.__file__, promptdeck.__file__; print(promptdeck.__version__, promptdeck.__file__)'
+          "$VIRTUAL_ENV/bin/promptdeck" --help > /dev/null
+          "$VIRTUAL_ENV/bin/python" -m pytest -q -p no:cacheprovider

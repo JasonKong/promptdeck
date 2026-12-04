@@ -1,14 +1,22 @@
 # promptdeck
 
 Versioned prompts with publish guards, an eval gate, shadow comparisons and one-command rollback.
-It incubates inside patchwright as `packages/promptdeck` and moves to its own repository at M9.
-The design is seaworthy's `docs/design/03-promptdeck.md`; decisions taken while building it are in
-ADR 0008.
+It was built inside patchwright and has its own repository since M9, history included. The design
+is seaworthy's `docs/design/03-promptdeck.md`; decisions taken while building it are in ADR 0008.
 
 - Every version is immutable and hashed (`sha256` over the normalized body and the variables schema).
 - A prompt is addressed as `<namespace>/<name>`, and a reference pins a version or follows the active
   one: `patchwright/fix_failing_check@7`, `@active`.
 - The public API is exactly `promptdeck.__all__`; `tests/golden/public_api.txt` freezes it.
+
+## Install
+
+```bash
+pip install promptdeck               # the SQLite store needs nothing more
+pip install "promptdeck[postgres]"   # adds the Postgres store
+```
+
+Python 3.12 or later. Semantic versioning: depend on `promptdeck>=1.0,<2`.
 
 ## Use it from Python
 

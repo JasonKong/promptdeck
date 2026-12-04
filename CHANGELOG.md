@@ -1,12 +1,21 @@
 # Changelog
 
-promptdeck follows semantic versioning. During incubation inside patchwright it stays at `0.x` and is
-not published (design 03, section 12). Every change to the public API (`promptdeck.__all__` and its
-signatures) updates `tests/golden/public_api.txt` and adds an entry here in the same commit.
+promptdeck follows semantic versioning (design 03, section 12). Every change to the public API
+(`promptdeck.__all__` and its signatures) updates `tests/golden/public_api.txt` and adds an entry
+here in the same commit. A release tag `vX.Y.Z` must match `__version__` and a heading below.
 
-## Unreleased
+## 1.0.0
 
-### Added
+The first release: the API built inside patchwright (as `0.1.0`, unpublished), moved to this
+repository with its history (M9). No change to `promptdeck.__all__` since `0.1.0`.
+
+### Changed
+
+- The Postgres half of the test suite reads only `PROMPTDECK_TEST_DATABASE_URL` (promptdeck#2).
+- Package metadata for PyPI: classifiers, project URLs, the license file; the version comes from
+  `promptdeck.__version__` (promptdeck#3).
+
+### Added (in patchwright, before the move)
 
 - Names and references (`parse_reference`, `Reference`), body normalization and the content hash
   (`normalize_body`, `content_sha256`), the public result and protocol types, the cost meter and the
