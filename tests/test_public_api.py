@@ -3,7 +3,7 @@
 A change to `promptdeck.__all__` or to any public signature fails this test until
 `tests/golden/public_api.txt` is regenerated in the same commit, with a CHANGELOG entry:
 
-    PROMPTDECK_UPDATE_GOLDEN=1 uv run pytest packages/promptdeck/tests/test_public_api.py
+    PROMPTDECK_UPDATE_GOLDEN=1 uv run pytest tests/test_public_api.py
 """
 
 from __future__ import annotations
