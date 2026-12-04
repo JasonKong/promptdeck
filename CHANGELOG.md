@@ -4,7 +4,20 @@ promptdeck follows semantic versioning (design 03, section 12). Every change to 
 (`promptdeck.__all__` and its signatures) updates `tests/golden/public_api.txt` and adds an entry
 here in the same commit. A release tag `vX.Y.Z` must match `__version__` and a heading below.
 
+## 1.0.1
+
+The first release on PyPI, as `promptdeck-lib` (promptdeck#7).
+
+### Changed
+
+- The distribution is `promptdeck-lib`: PyPI refuses `promptdeck` as too similar to an existing
+  project. The import name, the `promptdeck` command and `promptdeck.__all__` are unchanged.
+  Depend on `promptdeck-lib>=1.0,<2`.
+
 ## 1.0.0
+
+Tagged, never published: the release stopped before either index accepted it, and the name
+`promptdeck` turned out to be unavailable on PyPI. Its contents are 1.0.1's.
 
 The first release: the API built inside patchwright (as `0.1.0`, unpublished), moved to this
 repository with its history (M9). No change to `promptdeck.__all__` since `0.1.0`.

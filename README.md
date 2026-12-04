@@ -12,11 +12,13 @@ is seaworthy's `docs/design/03-promptdeck.md`; decisions taken while building it
 ## Install
 
 ```bash
-pip install promptdeck               # the SQLite store needs nothing more
-pip install "promptdeck[postgres]"   # adds the Postgres store
+pip install promptdeck-lib               # the SQLite store needs nothing more
+pip install "promptdeck-lib[postgres]"   # adds the Postgres store
 ```
 
-Python 3.12 or later. Semantic versioning: depend on `promptdeck>=1.0,<2`.
+The distribution is `promptdeck-lib` (PyPI has a different project called `prompt-deck`); the
+package imports as `promptdeck` and installs the `promptdeck` command. Python 3.12 or later.
+Semantic versioning: depend on `promptdeck-lib>=1.0,<2`.
 
 ## Use it from Python
 

@@ -382,7 +382,7 @@ wheels = [
 ]
 
 [[package]]
-name = "promptdeck"
+name = "promptdeck-lib"
 source = { editable = "." }
 dependencies = [
     { name = "click" },

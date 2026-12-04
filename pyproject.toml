@@ -1,5 +1,5 @@
 [project]
-name = "promptdeck"
+name = "promptdeck-lib"
 dynamic = ["version"]
 description = "Versioned prompts with publish guards, an eval gate, shadow comparisons and one-command rollback."
 readme = "README.md"

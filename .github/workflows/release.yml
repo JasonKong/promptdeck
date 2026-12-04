@@ -41,7 +41,7 @@ jobs:
     runs-on: ubuntu-24.04
     environment:
       name: testpypi
-      url: https://test.pypi.org/p/promptdeck
+      url: https://test.pypi.org/p/promptdeck-lib
     permissions:
       id-token: write
     steps:
@@ -52,15 +52,15 @@ jobs:
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
       - run: uv publish --trusted-publishing always --publish-url https://test.pypi.org/legacy/ dist/*
       - name: Install it back from TestPyPI
-        # promptdeck alone from TestPyPI; its dependencies from PyPI, so nothing else is taken
+        # promptdeck-lib alone from TestPyPI; its dependencies from PyPI, so nothing else is taken
         # from the test index.
         env:
           VERSION: ${{ needs.build.outputs.version }}
         run: |
           uv venv --python 3.12 "$RUNNER_TEMP/smoke"
           export VIRTUAL_ENV="$RUNNER_TEMP/smoke"
-          for attempt in 1 2 3 4 5 6 7 8 9 10; do
-            uv pip install --no-cache --no-deps --index-url https://test.pypi.org/simple/ "promptdeck==$VERSION" && break
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            uv pip install --no-cache --no-deps --index-url https://test.pypi.org/simple/ "promptdeck-lib==$VERSION" && break
             sleep 30
           done
           uv pip install "click>=8.1" "pydantic>=2.10" "pyyaml>=6.0.2"
@@ -72,7 +72,7 @@ jobs:
     runs-on: ubuntu-24.04
     environment:
       name: pypi
-      url: https://pypi.org/p/promptdeck
+      url: https://pypi.org/p/promptdeck-lib
     permissions:
       id-token: write
     steps:
